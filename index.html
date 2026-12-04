@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="flamingo-pages" content="production">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#102f24">
+<meta name="referrer" content="no-referrer">
+<meta name="flamingo-oauth-client" content="655412858564-l1cbg52ut4qbii1od4mc0l70vfci1vk7.apps.googleusercontent.com">
+<meta name="flamingo-oauth-redirect" content="https://tippirag.github.io/flamingo-v2/">
+<meta name="flamingo-gas" content="https://script.google.com/macros/s/AKfycbySEV8Y_emlX0K-6mtYo3I-ovuY0VHA1IOm9OMDlC0mEADDJo8xVEc1ty3I0aHlrI5d2Q/exec">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FLAMINGO ONLINE 商品管理 Ver.2.0</title>
+<link rel="stylesheet" href="./style.css?v=20261203-scan">
+<script defer src="./vendor/tesseract.min.js"></script>
+<script type="module" src="./app.js?v=20261204-production-direct"></script>
+</head>
+<body>
+<header><div class="frame mast">
+  <a class="brand" href="#home"><strong>FLAMINGO ONLINE</strong><span>商品管理 Ver.2.0</span></a>
+  <button id="direct-logout" type="button" hidden>ログアウト</button>
+  <a class="home" href="#home">ホーム</a>
+</div></header>
+<main class="frame">
+  <p class="notice" id="store">FLAMINGO ONLINE</p>
+  <div class="panel" id="demo" hidden>
+    <label for="demo-store">ローカル試験の店舗</label>
+    <select id="demo-store"><option value="sendai">仙台</option><option value="fukuoka">福岡</option><option value="3rd">3rd</option></select>
+  </div>
+  <section class="panel" id="pages-connect" hidden>
+    <button type="button" id="google-connect">Googleで接続</button>
+    <button type="button" id="restore-retry" hidden>接続確認を再試行</button>
+    <button type="button" id="direct-probe" class="secondary">通信確認</button>
+  </section>
+  <p id="message" role="status" hidden></p>
+  <h1 id="title">読み込み中…</h1>
+  <section id="camera-panel" class="panel" hidden>
+    <div class="actions"><button id="start">開始</button><button id="pause" disabled>一時停止</button>
+      <button id="rescan" disabled>直前を再SCAN</button><button id="stop" disabled>終了</button></div>
+    <p id="camera-status" role="status"></p>
+    <button id="ocr-test" class="secondary" hidden>ダミー画像でOCRを確認</button>
+    <p id="ocr-test-result" role="status" hidden></p>
+    <div id="preview" hidden><video id="video" playsinline muted></video><div class="reticle"></div></div>
+    <canvas id="motion" hidden></canvas><canvas id="ocr" hidden></canvas>
+    <ul id="scan-list"></ul>
+    <button id="save-scan" disabled>読み取り履歴を蓄積</button>
+    <div id="scan-add-status" role="status"></div>
+  </section>
+  <section id="screen"></section>
+</main>
+</body>
+</html>
