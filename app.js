@@ -287,9 +287,10 @@ function locationEditor(code) {
 function paymentBox(order) {
   if (!order.notice) return '';
   if (!order.cod) return '<p class="comment">決済注意事項<br>'+escapeHtml(order.notice)+'</p>';
-  const total = order.notice.match(/代金引換額[：:]\s*([0-9,]+円)/)?.[1];
+  const total = Object.prototype.hasOwnProperty.call(order,'codAmount') ? order.codAmount :
+    order.notice.match(/代金引換額[：:]\s*([0-9,]+円)/)?.[1];
   return '<div class="comment"><strong>代金引換で発送してください</strong>'+
-    (total ? '<strong class="cod-total">'+escapeHtml(total)+'</strong>' : '<p class="operation-error">代金引換額：未入力</p>')+
+    (total ? '<strong class="cod-total" style="white-space:pre-wrap">'+escapeHtml(total)+'</strong>' : '<p class="operation-error">代金引換額：未入力</p>')+
     '<p>必ずコレクト伝票を使用してください</p></div>';
 }
 
