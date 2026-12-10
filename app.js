@@ -1,7 +1,7 @@
 import {directTransport} from './direct-transport.js?v=20261204-production-direct';
 import {startGoogleSignIn,takeGoogleCallback} from './google-oauth.js?v=20261203-authbridge';
-import {createCamera} from './camera.js?v=20261203-scan-stable';
-import {extractItemCode} from './ocr-code.js';
+import {createCamera} from './camera.js?v=20261210-scan';
+import {extractItemCode,extractStoreScanCode,isStoreScanCode} from './ocr-code.js?v=20261210-scan';
 import {inventoryCsv,csvName} from './csv.js';
 
 const $ = id => document.getElementById(id);
@@ -105,41 +105,12 @@ function message(text,error = false) {
   node.classList.toggle('error',error);
 }
 
+function registeredScanCodes() {
+  return new Set(state.locations.map(row => normal(row[0])));
+}
+
 function extractForStore(text) {
-  const registered = new Set(state.locations.map(row => normal(row[0])));
-  const original = extractItemCode(text);
-  if (original && (registered.has(original) || !state.store.pattern)) return original;
-  const compact = normal(text).replace(/[^a-z0-9]/g,'');
-  const pattern = state.store.pattern;
-  if (pattern) {
-    try {
-      if (original && new RegExp('^(?:'+pattern+')$','i').test(original)) return original;
-      const candidates = [...new Set(compact.match(new RegExp(pattern,'gi')) || [])];
-      if (candidates.length === 1) return candidates[0];
-      const matched = candidates.filter(code => registered.has(code));
-      if (matched.length === 1) return matched[0];
-    } catch { /* Master pattern errors leave registered-code matching available. */ }
-  }
-  // Recover a missing or misread leading f only when both Fukuoka tag lines are present.
-  if (state.store.id === 'fukuoka' && pattern) {
-    const lines = text.toLowerCase().split(/\r?\n/).map(line => line.replace(/\s+/g,'')).filter(Boolean);
-    const dateLine = /^(?:[1il])?(\d{8})$/.exec(lines[0] || '');
-    if (lines.length === 2 && dateLine && /^f\d{3}$/.test(lines[1])) {
-      const digits = dateLine[1];
-      const date = new Date(digits.slice(0,4)+'-'+digits.slice(4,6)+'-'+digits.slice(6,8)+'T00:00:00Z');
-      const repaired = 'f'+digits+lines[1];
-      try {
-        if (!isNaN(date) && date.toISOString().slice(0,10).replace(/-/g,'') === digits &&
-            new RegExp('^(?:'+pattern+')$','i').test(repaired)) return repaired;
-      } catch { /* A malformed store pattern cannot authorize a repair. */ }
-    }
-  }
-  const candidates = [...registered].filter(code => /^[a-z0-9]{6,}$/.test(code));
-  const exact = candidates.filter(code => compact.includes(code));
-  if (exact.length) return exact.length === 1 ? exact[0] : '';
-  const equivalents = {'0':'[0o]','1':'[1il]','2':'[2z]','5':'[5s]','8':'[8b]'};
-  const corrected = candidates.filter(code => new RegExp(Array.from(code, char => equivalents[char] || char).join('')).test(compact));
-  return corrected.length === 1 ? corrected[0] : '';
+  return extractStoreScanCode(text,state.store,registeredScanCodes());
 }
 
 function readDraft() {
@@ -590,11 +561,12 @@ document.addEventListener('click',event => {
     const value = prompt('品番を修正',draft[Number(id)]);
     if (value === null) return;
     const code = normal(value);
-    if (!code || draft.some((item,i) => i !== Number(id) && item === code)) { setFeedback('scan-add','品番または重複を確認してください',true); return; }
+    if (!code || !isStoreScanCode(code,state.store,registeredScanCodes()) || state.queue.some(row => row[1] === code) ||
+        draft.some((item,i) => i !== Number(id) && item === code)) { setFeedback('scan-add','品番または重複を確認してください',true); return; }
     const previous = draft[Number(id)];
     draft[Number(id)] = code; drawDraft(); camera.afterEdit(previous);
   }
-  if (act === 'scan-remove') { const [removed] = draft.splice(Number(id),1); drawDraft(); camera.afterEdit(removed); }
+  if (act === 'scan-remove') { draft.splice(Number(id),1); drawDraft(); camera.afterDelete(); }
   if (act === 'all' || act === 'none') {
     selected.clear();
     if (act === 'all') {

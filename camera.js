@@ -1,13 +1,24 @@
-import {extractItemCode} from './ocr-code.js';
+import {extractItemCode} from './ocr-code.js?v=20261210-scan';
+
+const SAMPLE_MS = 90;
+const STABLE_MS = 100;
+const MOTION_LIMIT = 18;
+const LARGE_MOTION_LIMIT = 34;
+const RETRY_MS = 300;
 
 export function createCamera({video, motionCanvas, ocrCanvas, status, accept, onError, onMode, extract = extractItemCode, assetBase, loadAssets, preview = video.parentElement}) {
   let stream, worker, loading, motionTimer, soundContext;
+  let workerSegmentation;
   let opening = false, started = false, skipCode = '';
   let generation = 0, scanning = false, paused = false, ocrBusy = false;
   let lastMotion, motionAnchor, movingSamples = 0, stableSince = 0;
   let motionVersion = 0, armed = true, retryAt = 0;
 
   let previewAspect, previousGeometry;
+  const qualityCanvas = document.createElement('canvas');
+  qualityCanvas.width = 192;
+  qualityCanvas.height = 128;
+  const quality = qualityCanvas.getContext('2d',{willReadFrequently:true});
   function alignPreview() {
     const iw = video.videoWidth, ih = video.videoHeight;
     if (!iw || !ih) return;
@@ -52,9 +63,13 @@ export function createCamera({video, motionCanvas, ocrCanvas, status, accept, on
     }
   }
 
-  async function recognizeImage(image) {
+  async function recognizeImage(image,segmentation = '6') {
     const engine = await getWorker();
     try {
+      if (workerSegmentation !== segmentation) {
+        await engine.setParameters({tessedit_pageseg_mode:segmentation});
+        workerSegmentation = segmentation;
+      }
       return await withTimeout(engine.recognize(image),12000,'OCRが応答しません。開始ボタンでもう一度試してください');
     } catch (error) {
       if (worker === engine) {
@@ -110,6 +125,7 @@ export function createCamera({video, motionCanvas, ocrCanvas, status, accept, on
             tessedit_char_whitelist:'0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ',
             preserve_interword_spaces:'1', tessedit_pageseg_mode:'6',
           });
+          workerSegmentation = '6';
           return created;
         };
         try {
@@ -180,7 +196,7 @@ export function createCamera({video, motionCanvas, ocrCanvas, status, accept, on
       resetDetection();
       onMode('running');
       status('タグの上下2段を枠内に合わせてください');
-      motionTimer = setInterval(checkMotion, 180);
+      motionTimer = setInterval(checkMotion,SAMPLE_MS);
     } catch (error) {
       opening = false;
       if (session !== generation) return;
@@ -224,6 +240,15 @@ export function createCamera({video, motionCanvas, ocrCanvas, status, accept, on
     if (!paused) resume('次のタグを読み取れます');
   }
 
+  function afterDelete() {
+    skipCode = '';
+    if (!scanning) return;
+    if (paused) {
+      resetDetection();
+      armed = true;
+    } else resume('削除した品番をもう一度読み取れます');
+  }
+
   function beep(){try{if(!soundContext)soundContext=new (window.AudioContext||window.webkitAudioContext)();soundContext.resume();const osc=soundContext.createOscillator(),gain=soundContext.createGain();osc.type='sine';osc.frequency.value=960;gain.gain.setValueAtTime(.12,soundContext.currentTime);gain.gain.exponentialRampToValueAtTime(.001,soundContext.currentTime+.12);osc.connect(gain);gain.connect(soundContext.destination);osc.start();osc.stop(soundContext.currentTime+.13);}catch(e){}if(navigator.vibrate)navigator.vibrate(80);}
   function motionDifference(current, previous) {
     if (!previous) return 0;
@@ -253,35 +278,64 @@ export function createCamera({video, motionCanvas, ocrCanvas, status, accept, on
 
     const frameChange = motionDifference(sample,lastMotion);
     lastMotion = sample;
-    const moving = frameChange >= 12 || (!armed && motionDifference(sample,motionAnchor) >= 20);
+    const severe = frameChange >= LARGE_MOTION_LIMIT;
+    const moving = frameChange >= MOTION_LIMIT || (!armed && motionDifference(sample,motionAnchor) >= 20);
     movingSamples = moving ? movingSamples + 1 : 0;
-    if (movingSamples >= 2) {
-      stableSince = 0;
-      if (!armed) {
-        skipCode = '';
-        armed = true;
-        status('次のタグを枠内に合わせてください');
-      }
+    if (moving) stableSince = 0;
+    if (severe && ocrBusy) motionVersion++;
+    if (!armed && (severe || movingSamples >= 2)) {
+      skipCode = '';
+      armed = true;
+      status('次のタグを枠内に合わせてください');
     }
     if (!armed || ocrBusy || moving) return;
     const now = Date.now();
     if (!stableSince) stableSince = now;
-    if (now - stableSince >= 250 && now >= retryAt) {
+    if (now - stableSince >= STABLE_MS && now >= retryAt) {
       motionAnchor = sample;
       recognizeFrame();
     }
   }
+
   function captureCrop() {
-    return withTimeout(new Promise((resolve,reject)=>{
-      const region = alignPreview();
-      if (!region) { reject(new Error('カメラ映像がありません')); return; }
-      const {cropX,cropY,cropW,cropH} = region;
-      const TARGET_WIDTH=1800,scale=TARGET_WIDTH/cropW; // 元の画像サイズ（1800px）に戻す
-      ocrCanvas.width=TARGET_WIDTH;ocrCanvas.height=Math.round(cropH*scale);
-      const ctx=ocrCanvas.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
-      ctx.drawImage(video,cropX,cropY,cropW,cropH,0,0,ocrCanvas.width,ocrCanvas.height);
-      ocrCanvas.toBlob(blob=>blob?resolve(blob):reject(new Error('OCR画像生成失敗')),'image/jpeg',.90);
+    const region = alignPreview();
+    if (!region) return false;
+    const {cropX,cropY,cropW,cropH} = region;
+    ocrCanvas.width = 1800;
+    ocrCanvas.height = Math.round(cropH*ocrCanvas.width/cropW);
+    const ctx = ocrCanvas.getContext('2d',{willReadFrequently:true});
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(video,cropX,cropY,cropW,cropH,0,0,ocrCanvas.width,ocrCanvas.height);
+    quality.drawImage(ocrCanvas,0,0,qualityCanvas.width,qualityCanvas.height);
+    const {width,height} = qualityCanvas;
+    const pixels = quality.getImageData(0,0,width,height).data;
+    let edges = 0;
+    const luma = i => (pixels[i]*3+pixels[i+1]*6+pixels[i+2])/10;
+    for (let y=1;y<height;y++) for (let x=1;x<width;x++) {
+      const i = (y*width+x)*4;
+      const center = luma(i);
+      if (Math.abs(center-luma(i-4)) >= 24 || Math.abs(center-luma(i-width*4)) >= 24) edges++;
+    }
+    return edges >= 24;
+  }
+
+  function encodeCrop() {
+    return withTimeout(new Promise((resolve,reject) => {
+      ocrCanvas.toBlob(blob => blob ? resolve(blob) : reject(Error('OCR画像生成失敗')),'image/jpeg',.90);
     }),3000,'OCR画像の生成に時間がかかっています');
+  }
+
+  function improveCropContrast() {
+    const ctx = ocrCanvas.getContext('2d');
+    const frame = ctx.getImageData(0,0,ocrCanvas.width,ocrCanvas.height);
+    const pixels = frame.data;
+    for (let i=0;i<pixels.length;i+=4) {
+      const gray = (pixels[i]*3+pixels[i+1]*6+pixels[i+2])/10;
+      const contrast = (gray-128)*1.5+128;
+      pixels[i] = pixels[i+1] = pixels[i+2] = contrast;
+    }
+    ctx.putImageData(frame,0,0);
   }
 
   async function recognizeFrame() {
@@ -290,13 +344,26 @@ export function createCamera({video, motionCanvas, ocrCanvas, status, accept, on
     const version = motionVersion;
     const current = () => scanning && !paused && version === motionVersion && armed;
     try {
-      const frame = await captureCrop();
-      const recognition = await recognizeImage(frame);
+      if (!captureCrop()) {
+        retryAt = Date.now()+RETRY_MS;
+        return;
+      }
+      const first = await encodeCrop();
       if (!current()) return;
-      const code = extract(recognition.data.text || '');
+      const recognition = await recognizeImage(first);
+      if (!current()) return;
+      let code = extract(recognition.data.text || '');
+      if (!code) {
+        improveCropContrast();
+        const second = await encodeCrop();
+        if (!current()) return;
+        const retry = await recognizeImage(second,'11');
+        if (!current()) return;
+        code = extract(retry.data.text || '');
+      }
       if (code && code === skipCode) { armed = false; return; }
       if (!code) {
-        retryAt = Date.now() + 400;
+        retryAt = Date.now() + RETRY_MS;
         return;
       }
       armed = false;
@@ -321,5 +388,5 @@ export function createCamera({video, motionCanvas, ocrCanvas, status, accept, on
     finally { ocrBusy = false; }
   }
 
-  return {start, stop, pause, rearm, afterEdit, recognizeTestImage};
+  return {start, stop, pause, rearm, afterEdit, afterDelete, recognizeTestImage};
 }
