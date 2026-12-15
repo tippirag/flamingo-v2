@@ -255,11 +255,23 @@ function locationEditor(code) {
     '<div class="actions"><button>変更を保存</button>'+action('キャンセル','cancel-location')+'</div></form>';
 }
 
+function codDisplayValue(order) {
+  const text = value => typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+  const hasValue = value => Boolean(value.trim()) && value.trim() !== '未入力';
+  const amount = text(order.codAmount);
+  const notice = text(order.notice);
+  const label = /(?:代金引換額|代引(?:き)?(?:金額|額))[ \t]*[：:]/;
+  const match = label.exec(notice);
+  const fallback = match ? notice.slice(match.index + match[0].length) : '';
+  const value = hasValue(amount) ? amount : fallback;
+  if (!hasValue(value)) return '';
+  const numeric = /^\s*([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:円)?\s*$/.exec(value.normalize('NFKC'));
+  return numeric ? numeric[1].replace(/,/g,'').replace(/^0+(?=\d)/,'').replace(/\B(?=(\d{3})+(?!\d))/g,',')+'円' : value;
+}
+
 function paymentBox(order) {
-  if (!order.notice) return '';
-  if (!order.cod) return '<p class="comment">決済注意事項<br>'+escapeHtml(order.notice)+'</p>';
-  const total = Object.prototype.hasOwnProperty.call(order,'codAmount') ? order.codAmount :
-    order.notice.match(/代金引換額[：:]\s*([0-9,]+円)/)?.[1];
+  if (!order.cod) return order.notice ? '<p class="comment">決済注意事項<br>'+escapeHtml(order.notice)+'</p>' : '';
+  const total = codDisplayValue(order);
   return '<div class="comment"><strong>代金引換で発送してください</strong>'+
     (total ? '<strong class="cod-total" style="white-space:pre-wrap">'+escapeHtml(total)+'</strong>' : '<p class="operation-error">代金引換額：未入力</p>')+
     '<p>必ずコレクト伝票を使用してください</p></div>';
