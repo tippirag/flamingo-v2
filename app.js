@@ -6,7 +6,7 @@ import {inventoryCsv,csvName} from './csv.js';
 
 const $ = id => document.getElementById(id);
 const titles = {home:'オンライン商品管理', manual:'在庫手動更新', scan:'連続SCAN',
-  locations:'ロケーション管理', shipping:'発送管理', history:'処理履歴'};
+  locations:'ロケーション管理', shipping:'発送管理', cancellations:'キャンセル連絡', history:'処理履歴'};
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const normal = value => String(value).trim().toLowerCase().replace(/\s+/g,'');
@@ -296,7 +296,11 @@ function render() {
     screen.innerHTML = '<div class="grid stats"><a class="card stat" href="#shipping">発送可能<strong>'+possible+
       '件</strong></a><a class="card stat" href="#shipping">発送保留<strong>'+(state.shipments.length-possible)+
       '件</strong></a></div><nav class="grid" aria-label="業務メニュー">'+Object.entries(titles).slice(1)
-      .map(([id,label]) => '<a class="card" href="#'+id+'"><strong>'+label+'</strong></a>').join('')+'</nav>';
+      .map(([id,label]) => {
+        const count = id === 'cancellations' ? (state.cancellations || []).reduce((sum,group)=>sum+group.items.length,0) : 0;
+        const badge = id === 'cancellations' ? '<span'+(count ? ' class="operation-error"' : '')+'>（未処理 '+count+'件）</span>' : '';
+        return '<a class="card" href="#'+id+'"><strong>'+label+'</strong>'+badge+'</a>';
+      }).join('')+'</nav>';
   }
   if (route === 'manual' || route === 'scan') {
     if (route === 'scan') drawDraft();
@@ -344,15 +348,26 @@ function render() {
     insertResults(cards,'ship:',state.shipments.map(order => order.id));
     screen.innerHTML = cards.join('');
   }
+  if (route === 'cancellations') {
+    const groups = state.cancellations || [];
+    screen.innerHTML = groups.length ? groups.map(group=>panel(
+      '<h2>受注番号 '+escapeHtml(group.order)+'</h2><ul>'+
+      group.items.map(item=>'<li>'+escapeHtml(item.name)+' ／ <code>'+escapeHtml(item.code)+'</code>'+
+        '<br>'+detail('キャンセル連絡日時',fmt(item.at))+detail('ECコメント',item.comment)+'</li>').join('')+
+      '</ul>'+action('処理済みにする','cancel-complete',group.order)+slot('cancel:'+group.order)
+    )).join('') : panel('<p>未処理のキャンセル連絡はありません。</p>');
+  }
   if (route === 'history') {
     const type = row => row[2] === '在庫更新' ? '在庫変更CSV出力' : row[2];
     const rows = state.history.filter(row => !filter || type(row) === filter);
     screen.innerHTML = '<nav class="actions" aria-label="履歴の種類">'+
-      ['', '在庫変更CSV出力','発送完了','発送取消','ロケーション削除','ロケーション変更'].map(value =>
+      ['', '在庫変更CSV出力','発送完了','発送取消','キャンセル対応','ロケーション削除','ロケーション変更'].map(value =>
         '<button type="button" data-act="filter" data-id="'+value+'" aria-pressed="'+(value === filter)+'">'+(value || 'すべて')+'</button>').join('')+
       '</nav>'+(rows.length ? rows.map(row => panel('<h2>'+escapeHtml(type(row))+'</h2>'+
         detail('処理日時',fmt(row[0]))+
-        (row[11] ? shipmentHistoryCard(row) :
+        (row[12] ? Object.entries({受注番号:row[12].order,商品名:row[12].name,品番:row[12].code,
+          処理店舗:row[12].store,処理担当アカウント:row[12].actor}).map(([key,value])=>detail(key,value)).join('') :
+          row[11] ? shipmentHistoryCard(row) :
           detail('件数',row[5])+'<p class="result">'+escapeHtml(String(row[4]).split(/,\s*/).join('\n'))+'</p>')+
         '<p class="operation-result '+(row[7] ? 'operation-error' : '')+'">'+escapeHtml(row.slice(6,10).filter(Boolean).join('\n'))+'</p>'+
         (row[10] ? action('CSVを再ダウンロード','download-csv',row[10])+slot('download:'+row[10])+
@@ -468,7 +483,7 @@ async function run(command,input,after,key) {
       render();
     } else if (command === 'csv' || command === 'downloadCsv') clearPreparedCsv();
   } catch (error) {
-    if (command === 'saveCsv') refreshAfter = true;
+    if (['saveCsv','ship','cancelComplete'].includes(command)) refreshAfter = true;
     const auth = pagesHost && reconnectable(error);
     if (auth) needsReconnect = true;
     if (navigation === current) setFeedback(key,auth ? 'Googleに再接続してから、もう一度操作してください。' :
@@ -593,7 +608,16 @@ document.addEventListener('click',event => {
     if (code !== null) run('edit',{id,version:row[5],code},null,'queue:'+id);
   }
   if (act === 'remove' && row && confirm(row[1]+' を取り消しますか？')) run('remove',{id,version:row[5]},null,'queue:'+id);
-  if (act === 'ship' && confirm(id+' を自店舗の発送完了として記録しますか？')) run('ship',{order:id},null,'ship:'+id);
+  if (act === 'ship' && confirm(id+' を自店舗の発送完了として記録しますか？')) {
+    const group = state.shipments.find(item=>item.id===id);
+    if (group) run('ship',{order:id,items:group.items.map(item=>item.code)},null,'ship:'+id);
+  }
+  if (act === 'cancel-complete') {
+    const group = (state.cancellations || []).find(item=>item.order===id);
+    if (group && confirm(id+' の '+group.items.length+' 商品を処理済みにしますか？')) {
+      run('cancelComplete',{order:id,ids:group.items.map(item=>item.id)},null,'cancel:'+id);
+    }
+  }
   if (act === 'delete-location' && confirm(id+' のロケーションを例外対応として削除しますか？')) run('deleteLocation',{code:id},null,'loc:'+id);
   if (act === 'start-location') {
     const previous = state.locations.find(item => item[0] === id)?.[1] || '';
@@ -645,7 +669,7 @@ demoAccount.onchange = () => {
 addEventListener('hashchange',navigate);
 setInterval(() => {
   if (state && connected && !busy && !pendingRefresh && !needsReconnect && !autoRefreshPaused && !document.hidden &&
-      (route === 'shipping' || route === 'home')) refresh({quiet:true}).catch(error => {
+      (['shipping','home','cancellations'].includes(route))) refresh({quiet:true}).catch(error => {
     autoRefreshPaused = true;
     if (pagesHost && reconnectable(error)) needsReconnect = true;
   });
