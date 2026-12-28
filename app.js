@@ -285,37 +285,71 @@ function prepareDownload(result,id = '') {
   archiveId = id;
 }
 
-// 発送管理の表示専用。社内基準の列順は 3rd・仙台・福岡。
-const shippingDays = [
-  ['北海道', 2,2,3],
-  ['青森県 岩手県 宮城県 秋田県 山形県 福島県', 1,1,2], // 東北
-  ['東京都 神奈川県 埼玉県 千葉県 茨城県 栃木県 群馬県 山梨県', 1,1,2], // 関東
-  ['新潟県 長野県', 1,1,2], // 信越
-  ['富山県 石川県 福井県', 1,2,2], // 北陸
-  ['静岡県 愛知県 岐阜県 三重県', 1,2,2], // 中部
-  ['滋賀県 京都府 大阪府 兵庫県 奈良県 和歌山県', 1,2,1], // 関西
-  ['鳥取県 島根県 岡山県 広島県 山口県', 2,2,1], // 中国
-  ['徳島県 香川県 愛媛県 高知県', 2,2,1], // 四国
-  ['福岡県 佐賀県 長崎県 熊本県 大分県 宮崎県 鹿児島県', 2,2,1], // 九州
-  ['沖縄県', 2,3,2] // 本島
+// 発送管理の画面表示専用。業務データ、GAS、発送処理は変更しない。
+// 2026-12-28 発送としてヤマト運輸公式検索で照会した代表郵便番号の実測値。
+// [都道府県, 市区町村, 郵便番号, 3rd, 仙台, 福岡] の順。
+// [最短日数, 最短指定枠の開始時刻]。null は未照会（推測しない）。
+// 一般宅急便。日付・地域・受付締切・天候等で異なるため、すべて目安として表示する。
+const shippingEvidence = [
+  ['北海道','札幌市','0600001',[2,8],[2,8],[2,8]],
+  ['北海道','函館市','0400063',null,[1,14],null],
+  ['青森県','青森市','0300801',[1,14],[1,8],[2,8]],
+  ['宮城県','仙台市','9800021',[1,8],[1,8],[2,8]],
+  ['東京都','千代田区','1000001',[1,8],[1,8],[2,8]],
+  ['新潟県','新潟市','9500088',[1,8],[1,8],[2,8]],
+  ['富山県','富山市','9300001',[1,8],[1,14],[2,8]],
+  ['静岡県','静岡市','4200851',null,[1,14],[2,8]],
+  ['愛知県','名古屋市','4600008',[1,8],[1,14],[1,14]],
+  ['大阪府','大阪市','5300001',[1,8],[1,14],[1,8]],
+  ['和歌山県','和歌山市','6408154',[1,14],null,[1,14]],
+  ['広島県','広島市','7300011',[2,8],[2,8],[1,8]],
+  ['高知県','高知市','7800870',[2,8],[2,8],[1,14]],
+  ['福岡県','福岡市','8100041',[2,8],[2,8],[1,8]],
+  ['沖縄県','那覇市','9000015',[2,8],[2,8],[2,8]]
 ];
 
-// 離島の代表的な郵便番号・地名。全国の全住所を保証するものではない。
+// 代表地域を照合した範囲。同一都道府県も全郵便番号の照合ではない。
+// 未照会の都道府県には同じ地域で確認した最も余裕のある値を参考表示する。
+const shippingRegions = [
+  '北海道',
+  '青森県 岩手県 秋田県',
+  '宮城県 山形県 福島県',
+  '東京都 神奈川県 埼玉県 千葉県 茨城県 栃木県 群馬県 山梨県',
+  '新潟県 長野県',
+  '富山県 石川県 福井県',
+  '静岡県 愛知県 岐阜県 三重県',
+  '滋賀県 京都府 大阪府 兵庫県 奈良県 和歌山県',
+  '鳥取県 島根県 岡山県 広島県 山口県',
+  '徳島県 香川県 愛媛県 高知県',
+  '福岡県 佐賀県 長崎県 熊本県 大分県 宮崎県 鹿児島県',
+  '沖縄県'
+].map(names=>names.split(' '));
+
+// 代表郵便番号と地名から「離島の可能性」を判定する。全住所の保証ではない。
+// 国交省（離島紹介）に掲載された地名のほか、日本郵便で小川島の郵便番号を確認。
 function islandDestination(postal,address) {
   return /^(?:04314|09704|09712|1000[1-6]|1001[1-7]|1002[12]|952|685|6840[34]|817|8115|853|8574|8913|894|906|907|9013[1-9])/.test(postal) ||
-    /離島|利尻郡|礼文郡|奥尻郡|羽幌町(天売|焼尻)|石巻市(田代浜|網地浜)|塩竈市浦戸|酒田市飛島/.test(address) ||
-    /東京(都)?(大島町|利島村|新島村|神津島村|三宅|御蔵島村|八丈|青ヶ島村|小笠原村)|佐渡市|粟島浦村|輪島市海士町|熱海市初島/.test(address) ||
-    /一色町佐久島|南知多町(日間賀島|篠島)|姫路市家島町|隠岐郡|笠岡市(白石島|北木島町)|大崎上島町|尾道市百島町|萩市見島|下関市六連島/.test(address) ||
-    /小豆郡|直島町|丸亀市本島町|越智郡上島町|松山市中島|宗像市大島|福岡市西区小呂島|唐津市(高島|神集島)|対馬市|壱岐市|五島市|南松浦郡|小値賀町|佐世保市宇久町|姫島村/.test(address) ||
-    /奄美市|西之表市|鹿児島(県)?(大島郡|熊毛郡|鹿児島郡)|屋久島町|種子島|薩摩川内市(上甑町|下甑町|里町|鹿島町)|石垣市|宮古島市|八重山郡|宮古郡|久米島町|座間味村|渡嘉敷村|粟国村|渡名喜村|[南北]大東村|伊江村|伊平屋村|伊是名村|勝連津堅|知念久高/.test(address);
+    postal==='8470306' ||
+    /離島|利尻郡|礼文郡|奥尻郡|羽幌町(天売|焼尻)|女川町(出島|江島)|石巻市(田代浜|網地浜|田代島|網地島|長渡浜)|塩[竈釜]市浦戸|酒田市飛島/.test(address) ||
+    /東京(都)?(大島町|利島村|新島村|神津島村|三宅|御蔵島村|八丈|青ヶ島村|小笠原村)|佐渡市|粟島浦村|輪島市(海士町|舳倉島)|熱海市初島/.test(address) ||
+    /一色町佐久島|南知多町(日間賀島|篠島)|鳥羽市(神島|答志|菅島|坂手)|志摩市(磯部町)?渡鹿野|志摩市志摩町間崎|近江八幡市沖島|南あわじ市沼島|姫路市家島町|隠岐郡/.test(address) ||
+    /備前市日生町(大多府|鴻島)|瀬戸内市牛窓町前島|岡山市東区犬島|玉野市石島|倉敷市下津井(松島|六口島)|笠岡市(高島|白石島|北木島町|真鍋島|飛島|六島)|福山市走島町|大崎上島町|尾道市(百島町|細島)|三原市(鷺浦町|佐木島)|呉市(豊浜町斎島|三角島)|大竹市阿多田|広島市南区似島/.test(address) ||
+    /岩国市柱島|周防大島町(情島|浮島|前島|笠佐島)|柳井市平郡|田布施町馬島|平生町佐合島|上関町(祝島|八島)|光市牛島|周南市大津島|防府市野島|萩市(見島|大島|相島|櫃島)|下関市(六連島|蓋井島)/.test(address) ||
+    /阿南市伊島町|牟岐町出羽島|小豆郡|直島町|高松市(男木町|女木町)|坂出市(櫃石|岩黒|与島)|丸亀市(本島町|牛島|広島町|手島町|小手島町)|多度津町(佐柳|高見)|三豊市詫間町(粟島|志々島)|観音寺市伊吹町/.test(address) ||
+    /越智郡上島町|今治市(関前|馬島|来島|小島)|新居浜市大島|松山市(中島|安居島|興居島|野忽那|睦月|怒和島|津和地|二神|釣島|由良町|泊町)|大洲市長浜町青島|八幡浜市大島|宇和島市(戸島|日振島|嘉島|竹ヶ島|竹ケ島)|宿毛市沖の島町/.test(address) ||
+    /宗像市(大島|地島)|福岡市西区(小呂島|玄界島|玄海島)|北九州市小倉北区(藍島|馬島)|新宮町相島|糸島市志摩姫島|唐津市(?:呼子町|鎮西町)?(高島|神集島|小川島|加唐島|松島|馬渡島|向島)|対馬市|壱岐市|五島市|南松浦郡|小値賀町/.test(address) ||
+    /松浦市(星鹿町青島|鷹島町黒島|福島町飛島)|平戸市(大島村|度島町|高島)|佐世保市(宇久町|高島町|黒島町)|西海市(崎戸町江島|崎戸町平島|大瀬戸町松島)|長崎市(高島町|池島町)|上天草市大矢野町湯島|天草市御所浦町|姫島村|津久見市(保戸島|地無垢島)|佐伯市(大入島|屋形島|深島)|延岡市島浦町|日南市大島|串間市築島/.test(address) ||
+    /奄美市|西之表市|鹿児島(県)?(大島郡|熊毛郡|鹿児島郡)|中種子町|南種子町|屋久島町|種子島|薩摩川内市(上甑町|中甑町|下甑町|里町|鹿島町)|長島町獅子島|鹿児島市新島|石垣市|宮古島市|八重山郡|宮古郡|久米島町|座間味村|渡嘉敷村|粟国村|渡名喜村|[南北]大東村|伊江村|伊平屋村|伊是名村|勝連津堅|知念久高/.test(address);
 }
 
 const shippingDayMs = 86400000;
 const todayInJapan = () => Math.floor((Date.now()+9*3600000)/shippingDayMs);
 let displayedShippingDay;
 
+const noDeliveryPreference = /^(?:(?:お届け)?(?:希望)?(?:日付|日時|日|時間帯?)?(?:指定|希望)?(?:なし|無し|無|しない)|未指定|指定不要|[-ー]+)$/;
+
 function requestedDay(text) {
-  if (/^(お届け)?(日付|日時|日)?(指定|希望)(なし|無し|しない)$|^[-ー]+$/.test(text)) return null;
+  if (noDeliveryPreference.test(text)) return null;
   const parts = text.replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3')
     .match(/^(\d{4})[年\/.-](\d{1,2})[月\/.-](\d{1,2})日?(?:\([日月火水木金土]\))?$/);
   if (!parts) return NaN;
@@ -325,34 +359,81 @@ function requestedDay(text) {
     ? date.getTime()/shippingDayMs : NaN;
 }
 
+// ヤマトの通常宅急便の5時間帯だけを解釈。未知の表記・時間帯は要確認。
+function requestedTimeSlot(text) {
+  if (noDeliveryPreference.test(text)) return null;
+  if (/^(?:午前中|午前)(?:\((?:0?8(?::00|時)?)[~〜～−–ー-]12(?::00|時)?\))?$/.test(text)) return 8;
+  const compact = {'0812':8,'1416':14,'1618':16,'1820':18,'1921':19};
+  if (Object.prototype.hasOwnProperty.call(compact,text)) return compact[text];
+  const range = text.match(/^(0?8|14|16|18|19)(?::00|時(?:00分)?)?[~〜～−–ー-](12|16|18|20|21)(?::00|時(?:00分)?)?$/);
+  if (!range) return NaN;
+  const start=Number(range[1]),end=Number(range[2]);
+  return ({8:12,14:16,16:18,18:20,19:21})[start]===end?start:NaN;
+}
+
+// exact > same city > same prefecture > representative area.
+// 未照会の郵便番号については地域の参考値。指定時間に間に合わない
+// 代表値がある場合は1日早める運用上の目安であり、公式の指定日時保証ではない。
+function shippingEstimate(region,postal,storeId,slot) {
+  const column = ['3rd','sendai','fukuoka'].indexOf(storeId)+3;
+  if (column<3) return null;
+  const group = shippingRegions.find(names=>names.some(name=>region.startsWith(name)));
+  const pref = group?.find(name=>region.startsWith(name));
+  if (!pref) return null;
+  const postalRow = shippingEvidence.find(row=>row[2]===postal);
+  if (postalRow && postalRow[0]!==pref) return null;
+  const area = shippingEvidence.filter(row=>group.includes(row[0]) && row[column]);
+  const prefecture = area.filter(row=>row[0]===pref);
+  const city = prefecture.filter(row=>region.slice(pref.length).startsWith(row[1]));
+  const exact = prefecture.filter(row=>row[2]===postal);
+  const pool = exact.length?exact:city.length?city:prefecture.length?prefecture:area;
+  if (!pool.length) return null;
+  const candidates=pool.map(row=>{
+    const [days,first]=row[column];
+    const advance=slot!==null && slot<first;
+    return {days:days+(advance?1:0),advance,base:days};
+  });
+  const days=Math.max(...candidates.map(c=>c.days));
+  const base=Math.max(...candidates.map(c=>c.base));
+  return {days,advance:days>base,exact:exact.length>0,
+    sampledPrefecture:prefecture.length>0};
+}
+
 function departureDetail(order,storeId,today) {
   if (order.status!=='発送可能') return detail('出荷予定日','発送保留中');
   const link = '<a href="https://date.kuronekoyamato.co.jp/date/Takkyubin" target="_blank" rel="noopener noreferrer">ヤマト運輸の配達日数</a>';
-  const display = (label,color='inherit',note='',after='') => '<div class="details"><strong>出荷予定日</strong> '+
+  const display = (label,color='inherit',note='',after='') => '<div class="details"><strong>出荷予定日（目安）</strong> '+
     '<strong style="color:'+color+'">'+escapeHtml(label)+'</strong>'+escapeHtml(note)+'　'+link+after+'</div>';
-  const check = island => display(island?'出荷日要確認（離島）':'出荷日要確認','#805000','',
+  const check = (reason='') => display('出荷日要確認'+(reason?'（'+reason+'）':''),'#805000','',
     'を調べ、指定日時に間に合うように発送してください。');
-  // 明細に空欄がある場合は、同じ受注・店舗内の値を使う。矛盾があれば確定しない。
+  // 明細に空欄がある場合は同じ受注・店舗内の値を使う。矛盾は確定しない。
   const distinct = (key,parse=v=>v) => [...new Set(order.items.map(item=>String(item[key]??'')
     .normalize('NFKC').replace(/\s/g,'')).filter(Boolean).map(parse))];
   const dates = distinct('desiredDate',requestedDay);
   const addresses = distinct('region');
   const postals = distinct('postal',v=>v.replace(/[-ー]/g,''));
-  if (addresses.some(a=>islandDestination('',a)) || postals.some(z=>/^\d{7}$/.test(z) && islandDestination(z,''))) return check(true);
+  if (addresses.some(a=>islandDestination('',a)) || postals.some(z=>/^\d{7}$/.test(z) && islandDestination(z,''))) return check('離島の可能性');
   if (!dates.length || (dates.length===1 && dates[0]===null)) return detail('出荷予定日','通常発送');
   if (dates.length!==1 || !Number.isFinite(dates[0]) || addresses.length!==1 || postals.length!==1 ||
-      !/^(?!000)\d{7}$/.test(postals[0])) return check(false);
-  const region = shippingDays.find(([names])=>names.split(' ').some(name=>addresses[0].startsWith(name)));
-  const column = ['3rd','sendai','fukuoka'].indexOf(storeId)+1;
-  if (!region || !column) return check(false);
-  const day = dates[0]-region[column];
-  const date = new Date(day*shippingDayMs);
-  const md = (date.getUTCMonth()+1)+'月'+date.getUTCDate()+'日（'+'日月火水木金土'[date.getUTCDay()]+'）';
-  const label = day<today?'出荷期限超過':day===today?'本日出荷':day===today+1?'明日出荷':'';
-  const timed = distinct('desiredTime').some(v=>!/^(お届け)?(時間帯?)?指定(なし|無し|しない)$|^[-ー]+$/.test(v));
+      !/^(?!000)\d{7}$/.test(postals[0])) return check();
+  const times=distinct('desiredTime',requestedTimeSlot);
+  if (times.length>1 || (times.length===1 && times[0]!==null && !Number.isFinite(times[0]))) return check('指定時間帯');
+  const slot=times.length?times[0]:null;
+  const estimate=shippingEstimate(addresses[0],postals[0],storeId,slot);
+  if (!estimate) return check();
+  const day=dates[0]-estimate.days;
+  const date=new Date(day*shippingDayMs);
+  const md=(date.getUTCMonth()+1)+'月'+date.getUTCDate()+'日（'+'日月火水木金土'[date.getUTCDay()]+'）';
+  const label=day<today?'出荷期限超過':day===today?'本日出荷':day===today+1?'明日出荷':'';
+  // 日付指定のたびにライブ照会するわけではない。常に公式確認へのリンクを残す。
+  const notes=[];
+  if (!estimate.exact) notes.push(estimate.sampledPrefecture?'代表地点基準':'地域参考');
+  if (estimate.advance) notes.push('時間指定のため1日早める目安');
+  notes.push('要確認');
   return display(label?label+'　'+md:md+'出荷',day<today?'#b42318':day===today?'#b54c00':'inherit',
-    timed?'　時間指定あり（目安・要確認）':'');
+    '　（'+notes.join('・')+'）');
 }
+
 
 function render() {
   if (!state) return;
