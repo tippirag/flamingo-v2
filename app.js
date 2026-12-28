@@ -285,6 +285,75 @@ function prepareDownload(result,id = '') {
   archiveId = id;
 }
 
+// 発送管理の表示専用。社内基準の列順は 3rd・仙台・福岡。
+const shippingDays = [
+  ['北海道', 2,2,3],
+  ['青森県 岩手県 宮城県 秋田県 山形県 福島県', 1,1,2], // 東北
+  ['東京都 神奈川県 埼玉県 千葉県 茨城県 栃木県 群馬県 山梨県', 1,1,2], // 関東
+  ['新潟県 長野県', 1,1,2], // 信越
+  ['富山県 石川県 福井県', 1,2,2], // 北陸
+  ['静岡県 愛知県 岐阜県 三重県', 1,2,2], // 中部
+  ['滋賀県 京都府 大阪府 兵庫県 奈良県 和歌山県', 1,2,1], // 関西
+  ['鳥取県 島根県 岡山県 広島県 山口県', 2,2,1], // 中国
+  ['徳島県 香川県 愛媛県 高知県', 2,2,1], // 四国
+  ['福岡県 佐賀県 長崎県 熊本県 大分県 宮崎県 鹿児島県', 2,2,1], // 九州
+  ['沖縄県', 2,3,2] // 本島
+];
+
+// 離島の代表的な郵便番号・地名。全国の全住所を保証するものではない。
+function islandDestination(postal,address) {
+  return /^(?:04314|09704|09712|1000[1-6]|1001[1-7]|1002[12]|952|685|6840[34]|817|8115|853|8574|8913|894|906|907|9013[1-9])/.test(postal) ||
+    /離島|利尻郡|礼文郡|奥尻郡|羽幌町(天売|焼尻)|石巻市(田代浜|網地浜)|塩竈市浦戸|酒田市飛島/.test(address) ||
+    /東京(都)?(大島町|利島村|新島村|神津島村|三宅|御蔵島村|八丈|青ヶ島村|小笠原村)|佐渡市|粟島浦村|輪島市海士町|熱海市初島/.test(address) ||
+    /一色町佐久島|南知多町(日間賀島|篠島)|姫路市家島町|隠岐郡|笠岡市(白石島|北木島町)|大崎上島町|尾道市百島町|萩市見島|下関市六連島/.test(address) ||
+    /小豆郡|直島町|丸亀市本島町|越智郡上島町|松山市中島|宗像市大島|福岡市西区小呂島|唐津市(高島|神集島)|対馬市|壱岐市|五島市|南松浦郡|小値賀町|佐世保市宇久町|姫島村/.test(address) ||
+    /奄美市|西之表市|鹿児島(県)?(大島郡|熊毛郡|鹿児島郡)|屋久島町|種子島|薩摩川内市(上甑町|下甑町|里町|鹿島町)|石垣市|宮古島市|八重山郡|宮古郡|久米島町|座間味村|渡嘉敷村|粟国村|渡名喜村|[南北]大東村|伊江村|伊平屋村|伊是名村|勝連津堅|知念久高/.test(address);
+}
+
+const shippingDayMs = 86400000;
+const todayInJapan = () => Math.floor((Date.now()+9*3600000)/shippingDayMs);
+let displayedShippingDay;
+
+function requestedDay(text) {
+  if (/^(お届け)?(日付|日時|日)?(指定|希望)(なし|無し|しない)$|^[-ー]+$/.test(text)) return null;
+  const parts = text.replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3')
+    .match(/^(\d{4})[年\/.-](\d{1,2})[月\/.-](\d{1,2})日?(?:\([日月火水木金土]\))?$/);
+  if (!parts) return NaN;
+  const [,y,m,d] = parts.map(Number);
+  const date = new Date(Date.UTC(y,m-1,d));
+  return date.getUTCFullYear()===y && date.getUTCMonth()===m-1 && date.getUTCDate()===d
+    ? date.getTime()/shippingDayMs : NaN;
+}
+
+function departureDetail(order,storeId,today) {
+  if (order.status!=='発送可能') return detail('出荷予定日','発送保留中');
+  const link = '<a href="https://date.kuronekoyamato.co.jp/date/Takkyubin" target="_blank" rel="noopener noreferrer">ヤマト運輸の配達日数</a>';
+  const display = (label,color='inherit',note='',after='') => '<div class="details"><strong>出荷予定日</strong> '+
+    '<strong style="color:'+color+'">'+escapeHtml(label)+'</strong>'+escapeHtml(note)+'　'+link+after+'</div>';
+  const check = island => display(island?'出荷日要確認（離島）':'出荷日要確認','#805000','',
+    'を調べ、指定日時に間に合うように発送してください。');
+  // 明細に空欄がある場合は、同じ受注・店舗内の値を使う。矛盾があれば確定しない。
+  const distinct = (key,parse=v=>v) => [...new Set(order.items.map(item=>String(item[key]??'')
+    .normalize('NFKC').replace(/\s/g,'')).filter(Boolean).map(parse))];
+  const dates = distinct('desiredDate',requestedDay);
+  const addresses = distinct('region');
+  const postals = distinct('postal',v=>v.replace(/[-ー]/g,''));
+  if (addresses.some(a=>islandDestination('',a)) || postals.some(z=>/^\d{7}$/.test(z) && islandDestination(z,''))) return check(true);
+  if (!dates.length || (dates.length===1 && dates[0]===null)) return detail('出荷予定日','通常発送');
+  if (dates.length!==1 || !Number.isFinite(dates[0]) || addresses.length!==1 || postals.length!==1 ||
+      !/^(?!000)\d{7}$/.test(postals[0])) return check(false);
+  const region = shippingDays.find(([names])=>names.split(' ').some(name=>addresses[0].startsWith(name)));
+  const column = ['3rd','sendai','fukuoka'].indexOf(storeId)+1;
+  if (!region || !column) return check(false);
+  const day = dates[0]-region[column];
+  const date = new Date(day*shippingDayMs);
+  const md = (date.getUTCMonth()+1)+'月'+date.getUTCDate()+'日（'+'日月火水木金土'[date.getUTCDay()]+'）';
+  const label = day<today?'出荷期限超過':day===today?'本日出荷':day===today+1?'明日出荷':'';
+  const timed = distinct('desiredTime').some(v=>!/^(お届け)?(時間帯?)?指定(なし|無し|しない)$|^[-ー]+$/.test(v));
+  return display(label?label+'　'+md:md+'出荷',day<today?'#b42318':day===today?'#b54c00':'inherit',
+    timed?'　時間指定あり（目安・要確認）':'');
+}
+
 function render() {
   if (!state) return;
   $('store').textContent = state.store.name+'店';
@@ -330,6 +399,7 @@ function render() {
       (cards.join('') || panel('<p>該当する品番がありません。</p>'));
   }
   if (route === 'shipping') {
+    displayedShippingDay = todayInJapan();
     const cards = state.shipments.map(order => {
       const header = order.items.find(item => item.surname || item.given) || order.items[0];
       const items = order.items.map(item => '<div class="shipment-item">'+detail('商品名',item.name)+
@@ -340,7 +410,8 @@ function render() {
       return panel('<div class="row-between"><h2>受注コード '+escapeHtml(order.id)+'</h2>'+statusTag(order.status)+'</div>'+
         '<dl>'+detail('注文者名',[header.surname,header.given].filter(Boolean).join(' '))+
         detail('郵便番号',header.postal)+detail('住所',header.region)+detail('決済方法',order.payment || header.payment)+
-        detail('連絡日',header.date)+detail('お届け希望日',header.desiredDate)+detail('お届け希望時間',header.desiredTime)+'</dl>'+paymentBox(order)+items+
+        detail('連絡日',header.date)+detail('お届け希望日',header.desiredDate)+detail('お届け希望時間',header.desiredTime)+
+        departureDetail(order,state.store.id,displayedShippingDay)+'</dl>'+paymentBox(order)+items+
         '<button type="button" data-act="ship" data-id="'+escapeHtml(order.id)+'" '+(order.status !== '発送可能' ? 'disabled' : '')+'>発送完了</button>'+
         slot('ship:'+order.id));
     });
@@ -431,7 +502,8 @@ function applyRefresh(data,quiet) {
   const sameStore = state?.store.id === data.store.id;
   if (quiet && sameStore && ['product-code','search-code'].includes(document.activeElement?.id)) return;
   const paint = !quiet || !state || JSON.stringify(state) !== JSON.stringify(data);
-  if (quiet && !paint) return;
+  // 既存の自動更新で日付をまたいだ時のみ、同じ受注内容でも再描画する。
+  if (quiet && !paint && !(route==='shipping' && displayedShippingDay!==todayInJapan())) return;
   const changedStore = state?.store.id !== data.store.id;
   state = data;
   if (changedStore) {
