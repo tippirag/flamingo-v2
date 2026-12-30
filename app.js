@@ -274,6 +274,7 @@ function paymentBox(order) {
   const total = codDisplayValue(order);
   return '<div class="comment"><strong>代金引換で発送してください</strong>'+
     (total ? '<strong class="cod-total" style="white-space:pre-wrap">'+escapeHtml(total)+'</strong>' : '<p class="operation-error">代金引換額：未入力</p>')+
+    '<p style="color:#b42318;font-weight:bold;margin:.4em 0">内消費税額等を必ず手動で0円にしてください。</p>'+
     '<p>必ずコレクト伝票を使用してください</p></div>';
 }
 
